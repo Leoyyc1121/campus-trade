@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="Common">
+  <insert id="audit">
+    INSERT INTO audit_log(log_id,actor_id,actor_type,object_type,object_id,action,source_ref,occurred_at)
+    VALUES (#{id},#{actor},#{kind},#{type},#{ref},#{action},#{source},#{time})
+  </insert>
+  <select id="schemaLayout" resultType="string">
+    SELECT CONCAT_WS(CHAR(9),TABLE_NAME,COLUMN_NAME,LOWER(COLUMN_TYPE),IS_NULLABLE)
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+    ORDER BY table_name, ordinal_position
+  </select>
+  <select id="health" resultType="map">
+    SELECT (SELECT count(*) FROM payment_attempt WHERE status IN ('STARTED','PENDING')) AS pending,
+    (SELECT min(created_at) FROM notification WHERE status='PENDING') AS oldest,
+    (SELECT count(*) FROM refund WHERE status='FAILED') AS failures,
+    (SELECT rule_version_id FROM rule_version WHERE effective_at &lt;= UTC_TIMESTAMP() ORDER BY effective_at DESC LIMIT 1) AS rules
+  </select>
+</mapper>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="500" viewBox="0 0 660 500">
+  <rect width="660" height="500" fill="#f2dfd3"/>
+  <ellipse cx="330" cy="427" rx="158" ry="16" opacity=".10" fill="#163836"/>
+  <g transform="translate(84 88)">
+    <path d="M2 12H490V331H2Z" fill="#227066"/>
+    <path d="M7 0Q110 -18 245 9Q377 -18 483 0V315Q360 291 245 317Q110 291 7 315Z" fill="#fffdf4"/>
+    <path d="M245 9V317" stroke="#dfd9c7" stroke-width="5"/>
+    <path d="M35 26H211M278 26H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 51H211M278 51H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 76H211M278 76H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 101H211M278 101H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 126H211M278 126H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 151H211M278 151H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 176H211M278 176H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 201H211M278 201H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 226H211M278 226H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 251H211M278 251H457" stroke="#c0d4d0" stroke-width="3"/><path d="M35 276H211M278 276H457" stroke="#c0d4d0" stroke-width="3"/>
+    <path d="M225 0 203 32 222 47 201 89 213 139 196 196 207 248 184 311 245 317 245 10Z" fill="#e5dac4"/>
+    <path d="M40 73H193M40 123H168M285 197H455M286 222H396" stroke="#eac75e" stroke-opacity=".57" stroke-width="12"/>
+    <path d="M290 89q18 -44 32 0t22 0q12 -25 40 0t45 0" stroke="#8676a8" stroke-width="4" fill="none"/>
+  </g>
+  <g font-family="Microsoft YaHei" font-size="18" fill="#244541" opacity=".72">
+    <rect x="539" y="449" width="100" height="34" rx="10" fill="#fff" opacity=".8"/>
+    <text x="589" y="473" text-anchor="middle">演示插图</text>
+  </g>
+</svg>

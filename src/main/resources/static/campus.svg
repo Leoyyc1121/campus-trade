@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 240" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <pattern id="brick" width="17" height="20" patternUnits="userSpaceOnUse">
+      <rect width="17" height="20" fill="#acdccc"/><rect x="4" y="4" width="10" height="12" rx="2" fill="#e9faf4"/>
+    </pattern>
+    <g id="tree"><rect width="4" height="30" x="-2" fill="#647c5f"/><ellipse rx="11" ry="17" fill="#62b69c"/></g>
+  </defs>
+  <circle cx="437" cy="104" r="55" fill="#fff1ca"/>
+  <path d="M0 149h140v32h70v59H0zm416 25h42v-40h50v25h68v81H416Z" fill="url(#brick)"/>
+  <path d="M0 197h576v43H0Z" fill="#8dcdb1"/>
+  <use href="#tree" x="132" y="174"/><use href="#tree" x="164" y="180"/><use href="#tree" x="183" y="179"/>
+  <use href="#tree" x="410" y="173"/><use href="#tree" x="440" y="169"/><use href="#tree" x="461" y="178"/>
+</svg>

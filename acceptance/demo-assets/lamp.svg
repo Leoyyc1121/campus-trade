@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="500" viewBox="0 0 660 500">
+  <rect width="660" height="500" fill="#f7e8d8"/>
+  <ellipse cx="330" cy="427" rx="158" ry="16" opacity=".10" fill="#163836"/>
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <path d="M220 218 270 406M220 218 348 92" fill="none" stroke="#264b47" stroke-width="19"/>
+    <path d="M205 415 H385" stroke="#208b81" stroke-width="31"/>
+    <path d="M239 386 Q240 370 264 370 H287Q307 370 307 399H239Z" fill="#22796e"/>
+    <circle cx="220" cy="218" r="26" fill="#007462"/><circle cx="220" cy="218" r="10" fill="#f4ca74"/>
+    <circle cx="423" cy="195" r="52" fill="#ffc14b"/>
+    <path d="M290 145 378 56 488 138 373 252Z" fill="#008571"/>
+    <path d="M290 145 378 56 412 81 314 178Z" fill="#176258"/>
+    <path d="M370 253 491 132" stroke="#076859" stroke-width="12"/>
+    <path d="M456 246 472 274M482 217 517 232M426 266 429 299" stroke="#d9942b" stroke-width="8"/>
+  </g>
+  <g font-family="Microsoft YaHei" font-size="18" fill="#244541" opacity=".72">
+    <rect x="539" y="449" width="100" height="34" rx="10" fill="#fff" opacity=".8"/>
+    <text x="589" y="473" text-anchor="middle">演示插图</text>
+  </g>
+</svg>

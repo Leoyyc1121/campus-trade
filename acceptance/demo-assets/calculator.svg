@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="500" viewBox="0 0 660 500">
+  <rect width="660" height="500" fill="#d7e7ea"/>
+  <ellipse cx="330" cy="427" rx="158" ry="16" opacity=".10" fill="#163836"/>
+  <g transform="translate(215,52) rotate(5 115 183)">
+    <rect x="1" y="7" width="232" height="366" rx="27" fill="#112f40"/>
+    <rect width="232" height="360" rx="26" fill="#294755"/>
+    <rect x="22" y="34" width="188" height="65" rx="7" fill="#c1d8b1"/>
+    <text x="194" y="79" font-family="Consolas, monospace" text-anchor="end" font-size="32" fill="#374a3c">3.1415926</text>
+    <rect x="21" y="121" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="70" y="121" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="119" y="121" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="168" y="121" width="41" height="33" rx="8" fill="#80c4b7"/><rect x="21" y="165" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="70" y="165" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="119" y="165" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="168" y="165" width="41" height="33" rx="8" fill="#80c4b7"/><rect x="21" y="209" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="70" y="209" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="119" y="209" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="168" y="209" width="41" height="33" rx="8" fill="#80c4b7"/><rect x="21" y="253" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="70" y="253" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="119" y="253" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="168" y="253" width="41" height="33" rx="8" fill="#80c4b7"/><rect x="21" y="297" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="70" y="297" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="119" y="297" width="41" height="33" rx="8" fill="#e5eeea"/><rect x="168" y="297" width="41" height="33" rx="8" fill="#ef9860"/>
+    <g fill="#294755" text-anchor="middle" font-family="Arial" font-size="18">
+      <text x="41" y="143">C</text><text x="90" y="143">%</text><text x="139" y="143">√</text><text x="188" y="143">÷</text><text x="41" y="187">7</text><text x="90" y="187">8</text><text x="139" y="187">9</text><text x="188" y="187">×</text><text x="41" y="231">4</text><text x="90" y="231">5</text><text x="139" y="231">6</text><text x="188" y="231">−</text><text x="41" y="275">1</text><text x="90" y="275">2</text><text x="139" y="275">3</text><text x="188" y="275">+</text><text x="41" y="319">0</text><text x="90" y="319">.</text><text x="139" y="319">π</text><text x="188" y="319">=</text>
+    </g>
+  </g>
+  <g font-family="Microsoft YaHei" font-size="18" fill="#244541" opacity=".72">
+    <rect x="539" y="449" width="100" height="34" rx="10" fill="#fff" opacity=".8"/>
+    <text x="589" y="473" text-anchor="middle">演示插图</text>
+  </g>
+</svg>

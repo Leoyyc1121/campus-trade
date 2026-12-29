@@ -1,0 +1,325 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="Market">
+    <sql id="ids"><foreach collection="ids" item="i" separator=",">#{i}</foreach></sql>
+    <sql id="published">p.sale_status='AVAILABLE' AND p.visibility='PUBLIC' AND p.seller_hidden=0</sql>
+    <sql id="productColumns">
+        product_id, seller_id, category_id, title, condition_description, campus, delivery_area,
+        price_fen, price_version, sale_status, visibility, seller_hidden, published_at
+    </sql>
+    <select id="lockProduct" resultType="campus.market.Product">
+        SELECT <include refid="productColumns"/> FROM product WHERE product_id=#{id} FOR UPDATE
+    </select>
+    <select id="productSeller" resultType="string">
+        SELECT seller_id FROM product WHERE product_id=#{id}
+    </select>
+    <select id="occupyingOrder" resultType="string">
+        SELECT order_id FROM trade_order WHERE occupied_product_id=#{id} FOR UPDATE
+    </select>
+    <select id="reservedBy" resultType="string">
+        SELECT buyer_id FROM trade_order WHERE occupied_product_id=#{id}
+    </select>
+    <select id="findDetail" resultType="campus.market.Product">
+        SELECT <include refid="productColumns"/>,
+            (SELECT c.parent_id FROM category c WHERE c.category_id=p.category_id) AS parent_category_id
+        FROM product p WHERE p.product_id=#{id} AND <include refid="published"/>
+    </select>
+    <select id="imageRefs" resultType="string">
+        SELECT uri FROM product_image WHERE product_id=#{id} ORDER BY position_no
+    </select>
+    <select id="category" resultType="campus.market.Category">
+        SELECT category_id, name, level_no AS level, parent_id FROM category WHERE category_id=#{id}
+    </select>
+    <select id="categories" resultType="campus.market.Category">
+        SELECT category_id, name, level_no AS level, parent_id FROM category
+        <choose>
+            <when test="_parameter == null">WHERE level_no=1 AND parent_id IS NULL</when>
+            <otherwise>WHERE level_no=2 AND parent_id=#{id}</otherwise>
+        </choose>
+        ORDER BY category_id
+    </select>
+
+    <insert id="insertProduct">
+        INSERT INTO product (<include refid="productColumns"/>) VALUES
+        (#{productId},#{sellerId},#{categoryId},#{title},#{conditionDescription},#{campus},#{deliveryArea},
+         #{priceFen},#{priceVersion},#{saleStatus},#{visibility},#{sellerHidden},#{publishedAt})
+    </insert>
+    <update id="saveProduct">
+        UPDATE product SET title=#{title}, category_id=#{categoryId}, condition_description=#{conditionDescription},
+            campus=#{campus}, delivery_area=#{deliveryArea}, price_fen=#{priceFen}, price_version=#{priceVersion},
+            sale_status=#{saleStatus}, visibility=#{visibility}, seller_hidden=#{sellerHidden}, published_at=#{publishedAt}
+        WHERE product_id=#{productId} AND price_version=#{priorVersion} AND sale_status=#{priorStatus}
+        <if test="saleStatus.name() == 'RESERVED' and priorStatus.name() == 'AVAILABLE'">
+            AND visibility='PUBLIC' AND seller_hidden=0
+        </if>
+    </update>
+    <insert id="moderate">
+        INSERT INTO product_moderation(moderation_id,product_id,actor_id,action,reason,source_ref,occurred_at)
+        VALUES(#{id},#{cmd.productId},#{actor},#{cmd.action},#{cmd.reason},#{source},#{at})
+    </insert>
+
+    <insert id="stage">
+        INSERT INTO upload(image_id, owner_id, purpose, file_path, expires_at)
+        VALUES(#{imageId},#{ownerId},#{purpose},#{filePath},#{expiresAt})
+    </insert>
+    <select id="image" resultType="campus.market.StoredImage">
+        SELECT image_id, owner_id, purpose, file_path, expires_at FROM upload WHERE image_id=#{id}
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <select id="imageOwner" resultType="string">
+        SELECT product_id FROM product_image WHERE image_id=#{id}
+    </select>
+    <update id="retain">
+        UPDATE upload SET expires_at=NULL WHERE image_id=#{id} AND expires_at IS NOT NULL
+    </update>
+    <delete id="detachImages">
+        DELETE FROM product_image WHERE product_id=#{id}
+    </delete>
+    <insert id="saveImages">
+        INSERT INTO product_image(image_id, product_id, uri, position_no) VALUES
+        <foreach collection="rows" item="r" separator=",">(#{r.imageId},#{r.productId},#{r.uri},#{r.position})</foreach>
+    </insert>
+    <select id="expired" resultType="campus.market.StoredImage">
+        SELECT image_id, owner_id, purpose, file_path, expires_at FROM upload u
+        WHERE expires_at &lt;= #{now}
+            AND NOT EXISTS (SELECT 1 FROM product_image i WHERE i.image_id=u.image_id)
+            AND NOT EXISTS (SELECT 1 FROM evidence e WHERE e.source_ref=u.image_id)
+        ORDER BY image_id LIMIT 100 FOR UPDATE SKIP LOCKED
+    </select>
+    <delete id="removeUpload">DELETE FROM upload WHERE image_id=#{id} AND expires_at IS NOT NULL</delete>
+    <!-- 图片入口独立校验承办资格。历史指派不覆盖关联交易、举报及风险对象的回避要求。 -->
+    <sql id="validHandler">
+        c.handler_id=#{actor}
+        AND EXISTS(SELECT 1 FROM account a WHERE a.user_id=#{actor}
+            AND a.role_code='ADMIN' AND a.account_status='ACTIVE')
+        AND NOT EXISTS(SELECT 1 FROM report rp WHERE rp.case_id=c.case_id
+            AND (rp.reporter_id=#{actor} OR rp.respondent_id=#{actor}))
+        AND (c.order_id IS NULL OR EXISTS(SELECT 1 FROM trade_order ord WHERE ord.order_id=c.order_id
+            AND ord.buyer_id!=#{actor} AND ord.seller_id!=#{actor}))
+        AND (c.case_type!='RISK' OR NOT EXISTS(SELECT 1 FROM risk_alert al WHERE al.case_id=c.case_id
+            AND LOCATE(CONCAT(':',#{actor},':'),CONCAT(':',al.subject_id,':'))>0))
+    </sql>
+    <select id="listingVisible" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1 FROM product_image i JOIN product p ON i.product_id=p.product_id
+            WHERE i.image_id=#{id} AND ((<include refid="published"/>) OR #{admin}
+              OR (i.position_no=1 AND (
+                EXISTS(SELECT 1 FROM favorite f WHERE f.user_id=#{actor} AND f.product_id=p.product_id)
+                OR EXISTS(SELECT 1 FROM conversation h WHERE h.product_id=p.product_id AND h.buyer_id=#{actor})
+                OR EXISTS(SELECT 1 FROM bargain_offer b WHERE b.product_id=p.product_id AND b.buyer_id=#{actor}))))
+        )
+        <if test="actor != null">
+            OR EXISTS(
+                SELECT 1 FROM trade_order o JOIN order_snapshot s ON s.order_id=o.order_id
+                WHERE (o.buyer_id=#{actor} OR o.seller_id=#{actor}
+                  OR EXISTS(SELECT 1 FROM dispute_case c WHERE c.order_id=o.order_id AND <include refid="validHandler"/>))
+                  AND JSON_CONTAINS(s.image_refs, JSON_QUOTE(CONCAT('/api/v1/images/',#{id})))
+            )
+        </if>
+    </select>
+    <select id="evidenceVisible" resultType="boolean">
+        SELECT EXISTS(
+            SELECT 1 FROM evidence e JOIN dispute_case c ON c.case_id=e.case_id
+            WHERE e.source_ref=#{id} AND e.source_type='IMAGE'
+              AND (e.submitter_id=#{actor} OR (<include refid="validHandler"/>)
+                OR (e.access_scope='PARTIES' AND EXISTS(
+                    SELECT 1 FROM report r WHERE r.case_id=c.case_id
+                      AND ((r.reporter_id=#{actor} AND r.respondent_id=e.submitter_id)
+                        OR (r.respondent_id=#{actor} AND r.reporter_id=e.submitter_id)))))
+        )
+    </select>
+
+    <!-- 用参数绑定和 LOCATE 实现字面关键词，不把用户输入的 % 和 _ 作为通配符。 -->
+    <select id="search" resultType="string">
+        SELECT p.product_id FROM product p
+        <if test="categoryId != null">JOIN category c ON c.category_id=p.category_id</if>
+        WHERE <include refid="published"/>
+        <if test="categoryId != null">AND (p.category_id=#{categoryId} OR c.parent_id=#{categoryId})</if>
+        <if test="keyword != null">
+            AND (LOCATE(LOWER(#{keyword}),LOWER(p.title))>0 OR LOCATE(LOWER(#{keyword}),LOWER(p.condition_description))>0)
+        </if>
+        <if test="campus != null">AND p.campus=#{campus}</if>
+        <if test="minPriceFen != null">AND p.price_fen >= #{minPriceFen}</if>
+        <if test="maxPriceFen != null">AND p.price_fen &lt;= #{maxPriceFen}</if>
+        ORDER BY
+        <choose>
+            <when test="sort == 'price'">p.price_fen ASC,</when>
+            <when test="sort == 'priceDesc'">p.price_fen DESC,</when>
+            <when test="sort == 'oldest'">p.published_at ASC,</when>
+            <otherwise>p.published_at DESC,</otherwise>
+        </choose>
+        p.product_id
+    </select>
+    <select id="favorites" resultType="string">
+        SELECT product_id FROM favorite WHERE user_id=#{userId} ORDER BY created_at DESC, product_id
+    </select>
+    <sql id="managementFilters">
+        <if test="productId != null">AND product_id=#{productId}</if>
+        <if test="status != null">AND sale_status=#{status}</if>
+        <choose>
+            <when test="visibility == 'UNLISTED'">AND visibility IN ('HIDDEN', 'RESTRICTED')</when>
+            <when test="visibility != null">AND visibility=#{visibility}</when>
+        </choose>
+        <if test="keyword != null">AND (LOCATE(LOWER(#{keyword}),LOWER(title))>0 OR product_id=#{keyword})</if>
+        ORDER BY published_at DESC, product_id
+    </sql>
+    <select id="myProducts" resultType="string">
+        SELECT product_id FROM product WHERE seller_id=#{viewer} <include refid="managementFilters"/>
+    </select>
+    <select id="inspectProducts" resultType="string">
+        SELECT product_id FROM product WHERE TRUE <include refid="managementFilters"/>
+    </select>
+    <sql id="cover">
+        (SELECT i.image_id FROM product_image i WHERE i.product_id=p.product_id AND i.position_no=1) AS coverId
+    </sql>
+    <select id="productCards" resultType="map">
+        SELECT p.product_id AS productId, p.title, p.seller_id AS sellerId, p.category_id AS categoryId,
+            p.price_fen AS priceFen, p.price_version AS priceVersion, p.campus,
+            p.sale_status AS status, p.visibility, p.seller_hidden AS sellerHidden,
+            DATE_FORMAT(p.published_at,'%Y-%m-%dT%H:%i:%sZ') AS publishedAt,
+            EXISTS(SELECT 1 FROM favorite f WHERE f.product_id=p.product_id AND f.user_id=#{extra.viewer}) AS favorite,
+            <include refid="cover"/>
+            <if test="extra.own == true or extra.admin == true">
+                , p.delivery_area AS deliveryArea, p.condition_description AS conditionDescription,
+                (SELECT GROUP_CONCAT(image_id ORDER BY position_no) FROM product_image i WHERE i.product_id=p.product_id) AS imageList,
+                (SELECT order_id FROM trade_order o WHERE o.occupied_product_id=p.product_id) AS orderId
+            </if>
+            <if test="extra.admin == true">
+                , (SELECT m.reason FROM product_moderation m WHERE m.product_id=p.product_id
+                   ORDER BY m.occurred_at DESC, m.moderation_id DESC LIMIT 1) AS moderationReason
+            </if>
+        FROM product p WHERE p.product_id IN (<include refid="ids"/>)
+        <if test="extra.publicOnly == true">AND <include refid="published"/></if>
+        ORDER BY FIELD(p.product_id, <include refid="ids"/>)
+    </select>
+    <select id="favorite" resultType="campus.market.Favorite">
+        SELECT user_id,product_id,created_at FROM favorite WHERE user_id=#{actor} AND product_id=#{product}
+    </select>
+    <insert id="insertFavorite">
+        INSERT INTO favorite(user_id,product_id,created_at) VALUES(#{userId},#{productId},#{createdAt})
+    </insert>
+    <delete id="deleteFavorite">DELETE FROM favorite WHERE user_id=#{actor} AND product_id=#{product}</delete>
+
+    <sql id="chatColumns">conversation_id, product_id, buyer_id, seller_id, buyer_folded, seller_folded</sql>
+    <select id="findChat" resultType="campus.market.Conversation">
+        SELECT <include refid="chatColumns"/> FROM conversation WHERE product_id=#{product} AND buyer_id=#{buyer} FOR UPDATE
+    </select>
+    <select id="chat" resultType="campus.market.Conversation">
+        SELECT <include refid="chatColumns"/> FROM conversation WHERE conversation_id=#{id}
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <insert id="saveChat">
+        INSERT INTO conversation(<include refid="chatColumns"/>) VALUES(#{conversationId},#{productId},#{buyerId},#{sellerId},0,0)
+    </insert>
+    <update id="updateFold">
+        UPDATE conversation SET buyer_folded=IF(buyer_id=#{actor},#{folded},buyer_folded),
+            seller_folded=IF(seller_id=#{actor},#{folded},seller_folded) WHERE conversation_id=#{id}
+    </update>
+    <select id="chatIds" resultType="string">
+        SELECT h.conversation_id FROM conversation h
+        WHERE (h.buyer_id=#{actor} AND h.buyer_folded=0) OR (h.seller_id=#{actor} AND h.seller_folded=0)
+        ORDER BY (SELECT MAX(m.sent_at) FROM chat_message m WHERE m.conversation_id=h.conversation_id) DESC, h.conversation_id
+    </select>
+    <select id="chatCards" resultType="map">
+        SELECT h.conversation_id AS conversationId, h.buyer_id AS buyerId, h.seller_id AS sellerId,
+            p.product_id AS productId, p.title, p.price_version AS priceVersion, p.price_fen AS priceFen,
+            p.sale_status AS productStatus, p.visibility, <include refid="cover"/>,
+            IF(h.buyer_id=#{extra.viewer},h.seller_id,h.buyer_id) AS otherId,
+            LEFT(m.body,80) AS lastMessage, DATE_FORMAT(m.sent_at,'%Y-%m-%dT%H:%i:%sZ') AS sentAt,
+            (SELECT COUNT(*) FROM notification n WHERE n.recipient_id=#{extra.viewer} AND n.target_id=h.conversation_id
+               AND n.event_type='MESSAGE' AND n.status='SENT' AND n.read_at IS NULL) AS unread
+        FROM conversation h JOIN product p ON p.product_id=h.product_id
+        LEFT JOIN chat_message m ON m.message_id=(
+            SELECT v.message_id FROM chat_message v WHERE v.conversation_id=h.conversation_id
+            ORDER BY v.sent_at DESC,v.message_id DESC LIMIT 1)
+        WHERE h.conversation_id IN (<include refid="ids"/>) AND (h.buyer_id=#{extra.viewer} OR h.seller_id=#{extra.viewer})
+        ORDER BY FIELD(h.conversation_id, <include refid="ids"/>)
+    </select>
+    <select id="messageIds" resultType="string">
+        SELECT message_id FROM chat_message WHERE conversation_id=#{id} ORDER BY sent_at DESC, message_id DESC
+    </select>
+    <select id="messages" resultType="map">
+        SELECT message_id AS messageId,
+               (SELECT n.event_id FROM notification n WHERE n.event_id=chat_message.message_id
+                   AND n.recipient_id=#{extra.viewer} AND n.status='SENT' AND n.read_at IS NULL) AS eventId,
+               sender_id AS senderId, client_message_id AS clientMessageId,
+               body, DATE_FORMAT(sent_at,'%Y-%m-%dT%H:%i:%sZ') AS sentAt
+        FROM chat_message WHERE conversation_id=#{extra.chat} AND message_id IN (<include refid="ids"/>)
+        ORDER BY sent_at ASC,message_id ASC
+    </select>
+    <select id="originalMessage" resultType="campus.market.Message">
+        SELECT * FROM chat_message WHERE conversation_id=#{conversationId} AND sender_id=#{senderId}
+          AND client_message_id=#{clientMessageId} FOR UPDATE
+    </select>
+    <insert id="saveMessage">
+        INSERT INTO chat_message(message_id,conversation_id,sender_id,client_message_id,body,sent_at)
+        VALUES(#{messageId},#{conversationId},#{senderId},#{clientMessageId},#{body},#{sentAt})
+    </insert>
+    <select id="productEvidence" resultType="string">
+        SELECT CONCAT(p.title,' · ',p.product_id,' · ',p.campus,' · ',p.delivery_area,' · ',
+                      CAST(p.price_fen / 100 AS DECIMAL(10,2)),' 元 · ',p.condition_description)
+        FROM product p WHERE p.product_id=#{id} AND ((<include refid="published"/>) OR p.seller_id=#{actor})
+    </select>
+    <select id="messageEvidence" resultType="string">
+        SELECT CONCAT(m.sender_id,' · ',DATE_FORMAT(m.sent_at,'%Y-%m-%dT%H:%i:%sZ'),' · ',m.body)
+        FROM chat_message m JOIN conversation h ON h.conversation_id=m.conversation_id
+        WHERE m.message_id=#{msg} AND (h.buyer_id=#{actor} OR h.seller_id=#{actor})
+        <if test="chat != null">AND h.conversation_id=#{chat}</if>
+    </select>
+
+    <select id="offerIds" resultType="string">
+        SELECT b.offer_id FROM bargain_offer b JOIN product p ON p.product_id=b.product_id
+        JOIN offer_round r ON r.offer_id=b.offer_id AND r.round_no=b.active_round_no
+        WHERE
+        <choose>
+            <when test="side == 'sent'">b.buyer_id=#{actor}</when>
+            <when test="side == 'received'">p.seller_id=#{actor}</when>
+            <otherwise>(b.buyer_id=#{actor} OR p.seller_id=#{actor})</otherwise>
+        </choose>
+        <if test="product != null">AND p.product_id=#{product}</if>
+        <if test="offer != null">AND b.offer_id=#{offer}</if>
+        ORDER BY r.proposed_at DESC,b.offer_id
+    </select>
+    <select id="offerCards" resultType="map">
+        SELECT b.offer_id AS offerId, b.status, b.price_version AS priceVersion, b.product_id AS productId,
+            b.buyer_id AS buyerId, b.active_round_no AS roundNo, p.seller_id AS sellerId, p.price_fen AS priceFen,
+            p.title, p.visibility, p.sale_status AS productStatus, <include refid="cover"/>,
+            r.proposer_id AS proposerId, r.amount_fen AS amountFen, o.order_id AS orderId,
+            (SELECT h.conversation_id FROM conversation h WHERE h.product_id=p.product_id AND h.buyer_id=b.buyer_id
+                AND h.seller_id=p.seller_id) AS conversationId,
+            DATE_FORMAT(r.proposed_at,'%Y-%m-%dT%H:%i:%sZ') AS proposedAt
+        FROM bargain_offer b JOIN product p ON p.product_id=b.product_id
+        JOIN offer_round r ON r.offer_id=b.offer_id AND r.round_no=b.active_round_no
+        LEFT JOIN trade_order o ON o.offer_id=b.offer_id AND o.round_no=b.active_round_no
+        WHERE b.offer_id IN (<include refid="ids"/>) AND (b.buyer_id=#{extra} OR p.seller_id=#{extra})
+        ORDER BY FIELD(b.offer_id, <include refid="ids"/>)
+    </select>
+    <sql id="roundColumns">round_no, proposer_id, amount_fen, proposed_at, offer_id</sql>
+    <select id="rounds" resultType="campus.market.OfferRound">
+        SELECT <include refid="roundColumns"/> FROM offer_round WHERE offer_id IN (<include refid="ids"/>) ORDER BY offer_id, round_no
+    </select>
+    <select id="offerProduct" resultType="string">
+        SELECT product_id FROM bargain_offer WHERE offer_id=#{id}
+    </select>
+    <select id="lockOffer" resultType="campus.market.BargainOffer">
+        SELECT b.*,p.seller_id FROM bargain_offer b JOIN product p ON b.product_id=p.product_id
+        WHERE b.offer_id=#{id} FOR UPDATE
+    </select>
+    <select id="currentRound" resultType="campus.market.OfferRound">
+        SELECT <include refid="roundColumns"/> FROM offer_round WHERE offer_id=#{offerId} AND round_no=#{activeRoundNo} FOR UPDATE
+    </select>
+    <select id="openOffers" resultType="campus.market.BargainOffer">
+        SELECT * FROM bargain_offer WHERE product_id=#{id} AND status='OPEN' ORDER BY offer_id FOR UPDATE
+    </select>
+    <insert id="insertOffer">
+        INSERT INTO bargain_offer(offer_id,product_id,buyer_id,price_version,active_round_no,status)
+        VALUES(#{offerId},#{productId},#{buyerId},#{priceVersion},#{activeRoundNo},#{status})
+    </insert>
+    <update id="saveOffer">
+        UPDATE bargain_offer SET active_round_no=#{activeRoundNo},status=#{status}
+        WHERE offer_id=#{offerId} AND active_round_no=#{priorRound} AND status='OPEN' AND price_version=#{priceVersion}
+    </update>
+    <insert id="appendRound">
+        INSERT INTO offer_round(<include refid="roundColumns"/>) VALUES(#{roundNo},#{proposerId},#{amountFen},#{proposedAt},#{offerId})
+    </insert>
+</mapper>

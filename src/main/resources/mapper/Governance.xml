@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="Governance">
+  <insert id="init">
+    INSERT INTO credit_ledger SELECT #{value},CAST(JSON_EXTRACT(credit_rules,'$.opening') AS SIGNED)
+    FROM rule_version WHERE effective_at &lt;= UTC_TIMESTAMP() ORDER BY effective_at DESC LIMIT 1
+    ON DUPLICATE KEY UPDATE opening_score=credit_ledger.opening_score
+  </insert>
+  <sql id="creditFields">
+    SELECT l.user_id AS userId,opening_score + COALESCE((SELECT SUM(delta) FROM credit_event WHERE user_id=l.user_id),0) AS rawScore,
+      (SELECT COUNT(*) FROM review r JOIN credit_event e ON r.review_id=e.source_id
+        WHERE e.user_id=l.user_id AND e.source_type='REVIEW' AND r.status='ACTIVE') AS reviewCount,
+      (SELECT ROUND(AVG(r.rating),2) FROM review r JOIN credit_event e ON r.review_id=e.source_id
+        WHERE e.user_id=l.user_id AND e.source_type='REVIEW' AND r.status='ACTIVE') AS mean
+    FROM credit_ledger l
+  </sql>
+  <select id="credit" resultType="map">
+    <include refid="creditFields"/> WHERE l.user_id=#{value}
+  </select>
+  <select id="creditBatch" resultType="map">
+    <include refid="creditFields"/> WHERE l.user_id IN
+    <foreach collection="ids" item="uid" open="(" separator="," close=")">#{uid}</foreach>
+  </select>
+  <select id="reviews" resultType="map">
+    SELECT r.review_id reviewId,r.rating,r.body FROM review r JOIN credit_event e ON r.review_id=e.source_id
+    WHERE e.user_id=#{value} AND e.source_type='REVIEW' AND r.status='ACTIVE' ORDER BY r.created_at DESC,r.review_id DESC LIMIT 20
+  </select>
+  <select id="rules" resultType="map">
+    SELECT JSON_EXTRACT(credit_rules,'$.positive') positive,JSON_EXTRACT(credit_rules,'$.negative') negative,
+           JSON_EXTRACT(credit_rules,'$.violation') violation,
+           JSON_EXTRACT(alert_rules,'$.cancelHours') cancelHours,JSON_EXTRACT(alert_rules,'$.pairDays') pairDays,
+           JSON_EXTRACT(alert_rules,'$.cancelCount') cancelCount,JSON_EXTRACT(alert_rules,'$.pairCount') pairCount
+      FROM rule_version
+      <choose><when test="orderId!=null"> WHERE rule_version_id=(SELECT rule_version_id FROM trade_order WHERE order_id=#{orderId})</when>
+      <otherwise> WHERE effective_at &lt;= #{time} ORDER BY effective_at DESC LIMIT 1</otherwise></choose>
+  </select>
+  <select id="prior" resultType="map">
+    SELECT review_id reviewId,delta FROM review JOIN credit_event ON review_id=source_id AND source_type='REVIEW'
+     WHERE order_id=#{orderId} AND reviewer_id=#{actor}
+  </select>
+  <insert id="saveReview">INSERT INTO review VALUES(#{reviewId},#{orderId},#{reviewerId},#{rating},#{body},'ACTIVE',UTC_TIMESTAMP())</insert>
+  <select id="review" resultType="map">
+    SELECT review_id reviewId,order_id orderId,reviewer_id reviewerId,status,rating,body FROM review WHERE review_id=#{value} FOR UPDATE
+  </select>
+  <update id="withdraw">UPDATE review SET status='REVOKED' WHERE review_id=#{value} AND status='ACTIVE'</update>
+  <select id="original" resultType="campus.governance.CreditEvent">
+    SELECT * FROM credit_event WHERE source_type='REVIEW' AND source_id=#{value}
+  </select>
+  <select id="ledger" resultType="int">SELECT opening_score FROM credit_ledger WHERE user_id=#{value} FOR UPDATE</select>
+  <insert id="event">
+    INSERT INTO credit_event VALUES(#{eventId},#{userId},#{sourceType},#{sourceId},#{delta},#{reversalOf},#{occurredAt})
+  </insert>
+  <select id="account" resultType="string">SELECT user_id FROM account WHERE user_id=#{value} FOR UPDATE</select>
+  <select id="product" resultType="string">SELECT seller_id FROM product WHERE product_id=#{value} FOR UPDATE</select>
+  <select id="handlers" resultType="map">
+    SELECT user_id userId,nickname FROM account JOIN user_profile USING(user_id) WHERE role_code='ADMIN' AND account_status='ACTIVE'
+  </select>
+  <select id="lockCase" resultType="campus.governance.DisputeCase">SELECT * FROM dispute_case WHERE case_id=#{value} FOR UPDATE</select>
+  <select id="getCase" resultType="campus.governance.DisputeCase">SELECT * FROM dispute_case WHERE case_id=#{value}</select>
+  <select id="pending" resultType="campus.governance.DisputeCase">
+    SELECT * FROM dispute_case WHERE target_type=#{type} AND target_id=#{ref} AND status!='CLOSED' LIMIT 1 FOR UPDATE
+  </select>
+  <select id="replay" resultType="map">
+    SELECT case_id caseId,target_ref targetRef,reason FROM report WHERE reporter_id=#{actor} AND request_key=#{key}
+  </select>
+  <insert id="saveCase">
+    INSERT INTO dispute_case VALUES(#{caseId},#{caseType},#{targetType},#{targetId},#{orderId},#{handlerId},#{status},#{acceptedAt},NULL)
+  </insert>
+  <insert id="report">
+    INSERT INTO report VALUES(#{reportId},#{caseId},#{reporterId},#{respondentId},#{targetRef},#{requestKey},#{reason},UTC_TIMESTAMP())
+  </insert>
+  <select id="parties" resultType="map">
+    SELECT reporter_id reporterId,respondent_id respondentId,reason FROM report WHERE case_id=#{value} ORDER BY filed_at,report_id
+  </select>
+  <insert id="evidence">
+    INSERT INTO evidence VALUES(#{evidenceId},#{caseId},#{submitterId},#{sourceType},#{sourceRef},#{snapshot},#{accessScope},UTC_TIMESTAMP())
+  </insert>
+  <select id="targetSummary" resultType="string">
+    SELECT snapshot->>'$.content' FROM evidence WHERE case_id=#{value} AND source_type='TARGET'
+      AND access_scope='HANDLER' ORDER BY captured_at,evidence_id LIMIT 1
+  </select>
+  <select id="materials" resultType="map">
+    SELECT submitter_id submitterId,source_type sourceType,snapshot->>'$.content' content,access_scope accessScope,
+      DATE_FORMAT(captured_at,'%Y-%m-%dT%H:%i:%sZ') capturedAt
+    FROM evidence WHERE case_id=#{value} AND access_scope='PARTIES' ORDER BY captured_at,evidence_id
+  </select>
+  <insert id="saveLock">INSERT INTO dispute_lock VALUES(#{caseId},#{orderId},1,UTC_TIMESTAMP(),NULL)</insert>
+  <update id="release">UPDATE dispute_lock SET active=0,released_at=UTC_TIMESTAMP() WHERE case_id=#{value} AND active=1</update>
+  <select id="locked" resultType="int">SELECT COUNT(*) FROM dispute_lock WHERE order_id=#{value} AND active=1</select>
+  <update id="assign">UPDATE dispute_case SET handler_id=#{handlerId},status='PROCESSING' WHERE case_id=#{caseId}</update>
+  <select id="decision" resultType="campus.governance.Resolution">SELECT * FROM resolution WHERE case_id=#{value}</select>
+  <insert id="decide">
+    INSERT INTO resolution VALUES(#{resolutionId},#{caseId},#{handlerId},#{decision},#{reason},#{liableUserId},#{recordedAt},NULL)
+  </insert>
+  <update id="apply">UPDATE resolution SET applied_at=#{appliedAt} WHERE case_id=#{caseId} AND applied_at IS NULL</update>
+  <update id="close">UPDATE dispute_case SET status='CLOSED',closed_at=#{appliedAt} WHERE case_id=#{caseId}</update>
+  <select id="refundId" resultType="string">SELECT refund_id FROM refund JOIN resolution USING(resolution_id) WHERE case_id=#{value}</select>
+  <select id="refundCase" resultType="campus.governance.DisputeCase">
+    SELECT c.* FROM dispute_case c JOIN resolution USING(case_id) JOIN refund USING(resolution_id) WHERE refund_id=#{value}
+  </select>
+  <select id="unfinished" resultType="map">
+    SELECT refund_id refundId FROM refund JOIN resolution USING(resolution_id) WHERE applied_at IS NULL ORDER BY requested_at
+  </select>
+  <select id="cases" resultType="map">
+    SELECT c.case_id caseId,c.case_type type,c.target_id targetRef,c.handler_id handlerId,c.status,
+       DATE_FORMAT(c.accepted_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+    FROM dispute_case c WHERE
+    <choose>
+      <when test="scope=='assigned'">handler_id=#{user}</when>
+      <when test="scope=='pending'">status!='CLOSED' AND handler_id IS NULL</when>
+      <otherwise>EXISTS (SELECT 1 FROM report r WHERE r.case_id=c.case_id AND (r.reporter_id=#{user} OR r.respondent_id=#{user}))
+        OR EXISTS (SELECT 1 FROM risk_alert a WHERE a.case_id=c.case_id AND FIND_IN_SET(#{user},REPLACE(a.subject_id,':',',')))</otherwise>
+    </choose>
+    ORDER BY c.accepted_at DESC,c.case_id DESC
+  </select>
+  <select id="riskOrder" resultType="map">
+    SELECT buyer_id buyerId,seller_id sellerId FROM trade_order WHERE order_id=#{value}
+  </select>
+  <sql id="window">
+    FROM trade_order WHERE
+    <choose><when test="rule=='CANCEL_24H'">
+      buyer_id=#{subject} AND cancel_reason='BUYER' AND cancelled_at &gt;=#{from} AND cancelled_at &lt;#{to}
+    </when><otherwise>
+      CONCAT(LEAST(buyer_id,seller_id),':',GREATEST(buyer_id,seller_id))=#{subject}
+      AND status='COMPLETED' AND completed_at &gt;=#{from} AND completed_at &lt;#{to}
+    </otherwise></choose>
+  </sql>
+  <select id="countWindow" resultType="long">SELECT COUNT(*) <include refid="window"/></select>
+  <select id="windowOrders" resultType="map">
+    SELECT order_id orderId,DATE_FORMAT(COALESCE(cancelled_at,completed_at),'%Y-%m-%dT%H:%i:%sZ') occurredAt
+    <include refid="window"/> ORDER BY occurredAt DESC
+  </select>
+  <insert id="raise">
+    INSERT INTO risk_alert VALUES(#{alertId},#{ruleCode},#{subjectId},#{windowStart},#{windowEnd},NULL,'OPEN',NULL)
+    ON DUPLICATE KEY UPDATE alert_id=risk_alert.alert_id
+  </insert>
+  <select id="alerts" resultType="map">
+    SELECT alert_id alertId,rule_code AS rule,subject_id subjectId,
+           DATE_FORMAT(window_start,'%Y-%m-%dT%H:%i:%sZ') windowStart,
+           DATE_FORMAT(window_end,'%Y-%m-%dT%H:%i:%sZ') windowEnd
+    FROM risk_alert WHERE status='OPEN' ORDER BY window_end DESC,alert_id DESC
+  </select>
+  <select id="alert" resultType="campus.governance.RiskAlert">SELECT * FROM risk_alert WHERE alert_id=#{value} FOR UPDATE</select>
+  <select id="subjects" resultType="string">SELECT subject_id FROM risk_alert WHERE case_id=#{value}</select>
+  <update id="handle">UPDATE risk_alert SET status=#{status},case_id=#{caseId},reason=#{reason} WHERE alert_id=#{alertId}</update>
+  <update id="unassign">UPDATE dispute_case SET handler_id=NULL,status='PROCESSING' WHERE case_id=#{value}</update>
+  <select id="alertReason" resultType="string">SELECT reason FROM risk_alert WHERE case_id=#{value}</select>
+</mapper>

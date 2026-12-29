@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="Trade">
+    <select id="productOfOrder" resultType="string">
+        SELECT product_id FROM trade_order WHERE order_id = #{id}
+    </select>
+    <select id="lockProduct" resultType="string" flushCache="true">
+        SELECT product_id FROM product WHERE product_id = #{id} FOR UPDATE
+    </select>
+    <select id="lockOrder" resultType="campus.trade.Order" flushCache="true">
+        SELECT * FROM trade_order WHERE order_id = #{id} FOR UPDATE
+    </select>
+    <select id="order" resultType="campus.trade.Order">
+        SELECT * FROM trade_order WHERE order_id = #{id}
+    </select>
+    <select id="byKey" resultType="campus.trade.Order">
+        SELECT * FROM trade_order WHERE buyer_id = #{buyer} AND request_key = #{key}
+    </select>
+    <select id="byOffer" resultType="campus.trade.Order">
+        SELECT * FROM trade_order WHERE offer_id = #{offer} AND round_no = #{round}
+    </select>
+    <select id="rule" resultType="campus.trade.RuleAtOrder">
+        SELECT rule_version_id, pay_minutes FROM rule_version
+        WHERE effective_at &lt;= #{time} ORDER BY effective_at DESC LIMIT 1
+    </select>
+    <insert id="insertOrder">
+        INSERT INTO trade_order(order_id,product_id,buyer_id,seller_id,request_key,offer_id,round_no,
+                                agreed_fen,rule_version_id,created_at,pay_deadline,status)
+        VALUES (#{orderId},#{productId},#{buyerId},#{sellerId},#{requestKey},#{offerId},#{roundNo},
+                #{agreedFen},#{ruleVersionId},#{createdAt},#{payDeadline},#{status})
+    </insert>
+    <update id="saveOrder">
+        UPDATE trade_order SET status=#{status},delivered_at=#{deliveredAt},completed_at=#{completedAt},
+            cancelled_at=#{cancelledAt},cancel_reason=#{cancelReason}
+        WHERE order_id=#{orderId} AND status=#{expectedStatus}
+    </update>
+    <insert id="insertSnapshot">
+        INSERT INTO order_snapshot(order_id,product_id,seller_id,title,condition_description,image_refs,
+                                   listed_fen,agreed_fen,category_at_order,price_version)
+        VALUES (#{orderId},#{productId},#{sellerId},#{title},#{conditionDescription},
+                #{imageRefs,typeHandler=campus.trade.ImageRefsHandler},
+                #{listedFen},#{agreedFen},#{categoryAtOrder},#{priceVersion})
+    </insert>
+    <resultMap id="snapshotFields" type="campus.trade.OrderSnapshot" autoMapping="true">
+        <result property="imageRefs" column="image_refs" typeHandler="campus.trade.ImageRefsHandler"/>
+    </resultMap>
+    <select id="snapshot" resultMap="snapshotFields">
+        SELECT * FROM order_snapshot WHERE order_id=#{id}
+    </select>
+    <sql id="myRole">
+        <choose>
+            <when test="side == 'buy'">o.buyer_id=#{userId}</when>
+            <otherwise>o.seller_id=#{userId}</otherwise>
+        </choose>
+    </sql>
+    <sql id="snapshotColumns">
+        o.order_id AS orderId, o.product_id AS productId, o.seller_id AS sellerId, o.buyer_id AS buyerId,
+        s.title,s.condition_description AS conditionDescription,s.listed_fen AS listedFen,s.agreed_fen AS agreedFen,
+        s.price_version AS priceVersion,s.category_at_order AS categoryAtOrder,
+        CAST(s.image_refs AS CHAR CHARACTER SET utf8mb4) AS imageRefs
+    </sql>
+    <sql id="orderView">
+        SELECT <include refid="snapshotColumns"/>,
+               o.offer_id AS offerId, o.round_no AS roundNo,o.created_at AS createdAt,
+               o.status,o.pay_deadline AS payDeadline,o.delivered_at AS deliveredAt,
+               o.completed_at AS completedAt,o.cancelled_at AS cancelledAt,o.cancel_reason AS cancelReason,
+               EXISTS(SELECT 1 FROM payment_attempt a WHERE a.order_id=o.order_id
+                       AND a.status IN ('STARTED','PENDING')) AS paymentPending,
+               b.nickname AS buyer,v.nickname AS seller
+        FROM trade_order o JOIN order_snapshot s ON o.order_id=s.order_id
+        JOIN user_profile b ON o.buyer_id=b.user_id JOIN user_profile v ON o.seller_id=v.user_id
+    </sql>
+    <select id="caseSnapshot" resultType="map">
+        SELECT <include refid="snapshotColumns"/>
+        FROM trade_order o JOIN order_snapshot s ON o.order_id=s.order_id
+        WHERE o.order_id=#{id}
+    </select>
+    <select id="mine" resultType="string">
+        SELECT o.order_id FROM trade_order o WHERE <include refid="myRole"/>
+        ORDER BY o.created_at DESC,o.order_id DESC
+    </select>
+    <select id="myPage" resultType="map">
+        <include refid="orderView"/>
+        WHERE <include refid="myRole"/> AND o.order_id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+        ORDER BY o.created_at DESC,o.order_id DESC
+    </select>
+    <select id="findOrder" resultType="map">
+        <include refid="orderView"/>
+        WHERE o.order_id=#{id} AND (o.buyer_id=#{actor} OR o.seller_id=#{actor})
+    </select>
+    <select id="chat" resultType="string">
+        SELECT c.conversation_id FROM trade_order o JOIN conversation c
+          ON o.product_id=c.product_id AND o.seller_id=c.seller_id AND o.buyer_id=c.buyer_id
+        WHERE o.order_id=#{id}
+    </select>
+    <select id="caseId" resultType="string">
+        SELECT case_id FROM dispute_lock WHERE order_id=#{id} AND active=1 ORDER BY case_id LIMIT 1
+    </select>
+    <select id="reviews" resultType="map">
+        SELECT review_id AS reviewId,reviewer_id AS reviewerId,rating,status,
+               CASE WHEN status='REVOKED' THEN NULL ELSE body END AS body
+        FROM review WHERE order_id=#{id} ORDER BY created_at,review_id
+    </select>
+    <select id="meetings" resultType="map">
+        SELECT meeting_id AS meetingId,proposer_id AS proposerId,venue,scheduled_at AS scheduledAt,
+               version_no AS version,status,updated_at AS updatedAt
+        FROM meeting WHERE order_id=#{id} ORDER BY version_no DESC
+    </select>
+    <select id="attempts" resultType="map">
+        SELECT attempt_id AS attemptId,amount_fen AS amountFen,accepted,paid_at AS paidAt,
+               gateway_serial AS gatewaySerial,requested_at AS startedAt,
+               IF(status='STARTED','PENDING',status) AS result,
+               (status IN ('STARTED','PENDING') AND EXISTS(
+                    SELECT 1 FROM audit_log l WHERE l.object_type='PAYMENT'
+                      AND l.object_id=a.attempt_id AND l.action='AMOUNT_MISMATCH'
+               )) AS amountMismatch
+        FROM payment_attempt a WHERE order_id=#{id} ORDER BY requested_at DESC,attempt_id DESC
+    </select>
+    <select id="refunds" resultType="map">
+        SELECT r.refund_id AS refundId,r.status,r.amount_fen AS amountFen,r.refunded_at AS refundedAt,r.reason
+        FROM refund r JOIN payment_attempt p ON r.original_serial=p.gateway_serial
+        WHERE p.order_id=#{id} ORDER BY r.requested_at DESC,r.refund_id DESC
+    </select>
+    <select id="meeting" resultType="campus.trade.Meeting">
+        SELECT *,version_no AS version FROM meeting WHERE meeting_id=#{id}
+    </select>
+    <select id="confirmed" resultType="campus.trade.Meeting">
+        SELECT *,version_no AS version FROM meeting WHERE order_id=#{id} AND active_slot=2 FOR UPDATE
+    </select>
+    <select id="nextMeetingVersion" resultType="int">
+        SELECT CASE WHEN COUNT(CASE WHEN active_slot=1 THEN 1 END)>0 THEN 0
+                    ELSE COALESCE(MAX(version_no),0)+1 END FROM meeting WHERE order_id=#{id}
+    </select>
+    <select id="currentMeetingVersion" resultType="int">
+        SELECT COALESCE(MAX(version_no),0) FROM meeting WHERE order_id=#{id} AND status=#{status}
+    </select>
+    <insert id="insertMeeting">
+        INSERT INTO meeting(meeting_id,order_id,version_no,proposer_id,venue,scheduled_at,status,updated_at)
+        VALUES(#{meetingId},#{orderId},#{version},#{proposerId},#{venue},#{scheduledAt},#{status},#{updatedAt})
+    </insert>
+    <update id="saveMeeting">
+        UPDATE meeting SET status=#{status},updated_at=#{updatedAt}
+        WHERE meeting_id=#{meetingId} AND order_id=#{orderId} AND version_no=#{version} AND status=#{expectedStatus}
+    </update>
+    <sql id="attemptFields">SELECT *,requested_at AS startedAt FROM payment_attempt</sql>
+    <select id="byRequest" resultType="campus.trade.PaymentAttempt">
+        <include refid="attemptFields"/> WHERE order_id=#{id} AND request_key=#{key}
+    </select>
+    <select id="attempt" resultType="campus.trade.PaymentAttempt">
+        <include refid="attemptFields"/> WHERE attempt_id=#{id}
+    </select>
+    <select id="lockAttempt" resultType="campus.trade.PaymentAttempt" flushCache="true">
+        <include refid="attemptFields"/> WHERE attempt_id=#{id} FOR UPDATE
+    </select>
+    <select id="pending" resultType="campus.trade.PaymentAttempt">
+        <include refid="attemptFields"/> WHERE order_id=#{id} AND status IN ('STARTED','PENDING')
+    </select>
+    <select id="accepted" resultType="campus.trade.PaymentAttempt">
+        <include refid="attemptFields"/> WHERE accepted_order_id=#{id}
+    </select>
+    <select id="paymentOrder" resultType="string">
+        SELECT order_id FROM payment_attempt WHERE attempt_id=#{id}
+    </select>
+    <insert id="insertAttempt">
+        INSERT INTO payment_attempt(attempt_id,order_id,request_key,amount_fen,requested_at,status,accepted)
+        VALUES(#{attemptId},#{orderId},#{requestKey},#{amountFen},#{startedAt},#{status},0)
+    </insert>
+    <update id="saveAttempt">
+        UPDATE payment_attempt SET status=#{status},accepted=#{accepted},gateway_serial=#{gatewaySerial},paid_at=#{paidAt}
+        WHERE attempt_id=#{attemptId} AND order_id=#{orderId} AND status=#{expectedStatus}
+    </update>
+    <select id="cancellationDecision" resultType="string">
+        SELECT d.resolution_id FROM resolution d JOIN dispute_lock l ON d.case_id=l.case_id
+        WHERE d.case_id=#{caseId} AND l.order_id=#{id} AND l.active=1 AND d.decision='CANCEL_REFUND'
+    </select>
+    <sql id="refundFields">
+        SELECT r.*,p.attempt_id,p.order_id FROM refund r JOIN payment_attempt p ON r.original_serial=p.gateway_serial
+    </sql>
+    <select id="bySerial" resultType="campus.trade.Refund">
+        <include refid="refundFields"/> WHERE r.original_serial=#{serial}
+    </select>
+    <select id="refund" resultType="campus.trade.Refund">
+        <include refid="refundFields"/> WHERE r.refund_id=#{id}
+    </select>
+    <select id="lockRefund" resultType="campus.trade.Refund" flushCache="true">
+        <include refid="refundFields"/> WHERE r.refund_id=#{id} FOR UPDATE
+    </select>
+    <insert id="insertRefund">
+        INSERT INTO refund(refund_id,original_serial,resolution_id,amount_fen,reason,status,requested_at)
+        VALUES(#{refundId},#{originalSerial},#{resolutionId},#{amountFen},#{reason},#{status},#{requestedAt})
+    </insert>
+    <update id="saveRefund">
+        UPDATE refund SET status=#{status},refund_serial=#{refundSerial},refunded_at=#{refundedAt}
+        WHERE refund_id=#{refundId} AND original_serial=#{originalSerial} AND status=#{expectedStatus}
+    </update>
+    <select id="expiredOrders" resultType="string">
+        SELECT order_id FROM trade_order o WHERE status='PENDING_PAYMENT' AND pay_deadline &lt;= #{time}
+          AND NOT EXISTS (SELECT 1 FROM payment_attempt p WHERE p.order_id=o.order_id
+               AND (p.accepted=1 OR p.status IN ('STARTED','PENDING')))
+        ORDER BY pay_deadline,order_id
+    </select>
+    <select id="paymentsToCheck" resultType="string">
+        SELECT attempt_id FROM payment_attempt WHERE status IN ('STARTED','PENDING') AND requested_at &lt;= #{time}
+        ORDER BY requested_at,attempt_id
+    </select>
+    <select id="refundsToCheck" resultType="string">
+        SELECT refund_id FROM refund WHERE status!='SUCCESS' AND resolution_id IS NULL AND requested_at &lt;= #{time}
+        ORDER BY requested_at,refund_id
+    </select>
+    <sql id="statisticsFilter">
+        <if test="scope == 'buy'">AND o.buyer_id=#{userId}</if>
+        <if test="scope == 'sell'">AND o.seller_id=#{userId}</if>
+        <if test="categoryId != null and categoryId != ''">
+            AND (s.category_at_order=#{categoryId} OR c.parent_id=#{categoryId})
+        </if>
+    </sql>
+    <select id="summary" resultType="map">
+        SELECT COUNT(CASE WHEN o.status='COMPLETED' THEN 1 END) AS soldCount,
+               COALESCE(SUM(CASE WHEN o.status='COMPLETED' THEN s.agreed_fen END),0) AS totalFen,
+               COUNT(CASE WHEN o.cancel_reason='BUYER' THEN 1 END) AS BUYER,
+               COUNT(CASE WHEN o.cancel_reason='TIMEOUT' THEN 1 END) AS TIMEOUT,
+               COUNT(CASE WHEN o.cancel_reason='DECISION' THEN 1 END) AS DECISION
+        FROM trade_order o JOIN order_snapshot s ON o.order_id=s.order_id
+        JOIN category c ON c.category_id=s.category_at_order
+        WHERE ((o.status='COMPLETED' AND o.completed_at >= #{fromTime} AND o.completed_at &lt; #{toTime})
+               OR (o.status='CANCELLED' AND o.cancelled_at >= #{fromTime} AND o.cancelled_at &lt; #{toTime}))
+          <include refid="statisticsFilter"/>
+    </select>
+    <select id="categories" resultType="map">
+        SELECT c.category_id AS categoryId,c.name,COUNT(*) AS soldCount,SUM(s.agreed_fen) AS totalFen
+        FROM trade_order o JOIN order_snapshot s ON o.order_id=s.order_id
+        JOIN category c ON c.category_id=s.category_at_order
+        WHERE o.status='COMPLETED' AND o.completed_at >= #{fromTime} AND o.completed_at &lt; #{toTime}
+          <include refid="statisticsFilter"/>
+        GROUP BY c.category_id,c.name ORDER BY soldCount DESC,c.category_id
+    </select>
+</mapper>

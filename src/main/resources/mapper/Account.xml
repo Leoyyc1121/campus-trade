@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="Account">
+  <select id="bySubject" resultType="campus.account.User">
+    SELECT * FROM account WHERE campus_subject_id=#{value}
+  </select>
+  <select id="byUser" resultType="campus.account.User">
+    SELECT * FROM account WHERE user_id=#{value}
+  </select>
+  <insert id="insertAccount">
+    INSERT INTO account VALUES(#{userId},#{subjectId},#{role},#{status},#{createdAt})
+  </insert>
+  <insert id="verification">
+    INSERT INTO verification_record VALUES(#{requestId},#{userId},#{subjectId},#{result},#{verifiedAt})
+    ON DUPLICATE KEY UPDATE request_id=verification_record.request_id
+  </insert>
+  <insert id="insertSession">
+    INSERT INTO login_session VALUES(#{sessionId},#{userId},#{tokenHash},#{expiresAt},#{status})
+  </insert>
+  <select id="session" resultType="campus.account.LoginSession">
+    SELECT * FROM login_session WHERE token_hash=#{value}
+  </select>
+  <update id="expire">
+    UPDATE login_session SET status='EXPIRED' WHERE session_id=#{value} AND status='ACTIVE'
+  </update>
+  <update id="revoke">
+    UPDATE login_session SET status='REVOKED' WHERE session_id=#{value} AND status='ACTIVE'
+  </update>
+  <select id="profile" resultType="campus.account.UserProfile">SELECT * FROM user_profile WHERE user_id=#{value}</select>
+  <select id="profiles" resultType="campus.account.UserProfile">
+    SELECT user_id, nickname, campus, updated_at FROM user_profile
+    WHERE user_id IN <foreach collection="ids" item="id" open="(" close=")" separator=",">#{id}</foreach>
+  </select>
+  <select id="duplicate" resultType="int">SELECT count(*) FROM user_profile WHERE nickname=#{nickname} AND user_id!=#{userId}</select>
+  <insert id="initialize">
+    INSERT INTO user_profile VALUES(#{userId},#{nickname},NULL,UTC_TIMESTAMP())
+    ON DUPLICATE KEY UPDATE user_id=user_profile.user_id
+  </insert>
+  <select id="lock" resultType="campus.account.UserProfile">
+    SELECT * FROM user_profile WHERE user_id=#{value} FOR UPDATE
+  </select>
+  <update id="saveProfile">
+    UPDATE user_profile SET nickname=#{nickname},campus=#{campus},updated_at=#{updatedAt} WHERE user_id=#{userId}
+  </update>
+  <insert id="saveNotice">
+    INSERT INTO notification VALUES(#{eventId},#{recipientId},#{eventType},#{targetId},#{status},#{createdAt},NULL,#{nextRetryAt},NULL)
+    ON DUPLICATE KEY UPDATE event_id=notification.event_id
+  </insert>
+  <select id="pending" resultType="campus.account.Notification">
+    SELECT * FROM notification WHERE status='PENDING' AND next_retry_at &lt;= UTC_TIMESTAMP()
+    ORDER BY next_retry_at, event_id, recipient_id LIMIT #{value} FOR UPDATE SKIP LOCKED
+  </select>
+  <update id="deliver">
+    UPDATE notification SET status='SENT',status_at=UTC_TIMESTAMP(),next_retry_at=NULL
+    WHERE recipient_id=#{recipientId} AND event_id=#{eventId} AND status='PENDING'
+  </update>
+  <update id="postpone">
+    UPDATE notification SET next_retry_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 15 SECOND),status_at=UTC_TIMESTAMP()
+    WHERE recipient_id=#{recipientId} AND event_id=#{eventId} AND status='PENDING'
+  </update>
+  <select id="inbox" resultType="map">
+    SELECT event_id eventId,event_type eventType,target_id ref,read_at IS NOT NULL AS isRead,
+           DATE_FORMAT(created_at,'%Y-%m-%dT%H:%i:%sZ') createdAt
+      FROM notification WHERE recipient_id=#{value} AND status!='PENDING' ORDER BY created_at DESC,event_id DESC
+  </select>
+  <select id="notice" resultType="campus.account.Notification">
+    SELECT * FROM notification WHERE event_id=#{id} AND recipient_id=#{user} AND status!='PENDING'
+  </select>
+  <update id="read">
+    UPDATE notification SET read_at=#{at},status_at=#{at},status='READ'
+    WHERE event_id=#{id} AND recipient_id=#{user} AND read_at IS NULL
+  </update>
+</mapper>
